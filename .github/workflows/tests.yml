@@ -1,0 +1,136 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  test:
+    name: Stable tests and doctests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+      - run: cargo package --locked
+
+  coverage:
+    name: Library line and branch coverage
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/coverage
+      LLVM_PROFILE_FILE: ${{ github.workspace }}/tests/coverage/profraw/%p-%m.profraw
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-07-30
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: grcov@0.10.5
+
+      - name: Run instrumented integration tests
+        run: |
+          mkdir -p tests/coverage/{profraw,results}
+          cargo test --locked --profile grcov --test '*'
+
+      - name: Generate coverage reports
+        shell: bash
+        run: |
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          grcov tests/coverage/profraw \
+            --binary-path "$CARGO_TARGET_DIR/grcov/deps" \
+            --llvm-path "$(rustc --print sysroot)/lib/rustlib/$host/bin" \
+            -s . --keep-only 'src/*' --branch \
+            -t html,lcov -o tests/coverage/results/
+          test -s tests/coverage/results/lcov
+          test -s tests/coverage/results/html/badges/flat.svg
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: tests/coverage/results/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Require 100% line and branch coverage
+        shell: bash
+        run: |
+          awk -F: '
+            /^LF:/  { lines += $2 }
+            /^LH:/  { hit_lines += $2 }
+            /^BRF:/ { branches += $2 }
+            /^BRH:/ { hit_branches += $2 }
+            END {
+              printf "Lines %d/%d, branches %d/%d\n", hit_lines, lines, hit_branches, branches
+              if (!lines || !branches || hit_lines != lines || hit_branches != branches) exit 1
+            }
+          ' tests/coverage/results/lcov | tee -a "$GITHUB_STEP_SUMMARY"
+
+  badge:
+    name: Publish coverage badge
+    needs: coverage
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: coverage-badge
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage
+          path: ${{ runner.temp }}/coverage
+
+      - name: Publish a verified badge commit on the coverage branch
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('node:fs')
+            const content = fs.readFileSync(
+              process.env.RUNNER_TEMP + '/coverage/html/badges/flat.svg', 'utf8'
+            )
+            if (!content.trim()) throw new Error('Empty coverage badge')
+
+            const git = github.rest.git
+            const repo = context.repo
+            const ref = 'heads/coverage'
+            let parent
+            try {
+              const { data } = await git.getRef({ ...repo, ref })
+              parent = data.object.sha
+            } catch (error) {
+              if (error.status !== 404) throw error
+            }
+
+            // The initial commit has no parent, keeping coverage separate from main.
+            const base = parent && (await git.getCommit({ ...repo, commit_sha: parent })).data.tree.sha
+            const { data: tree } = await git.createTree({
+              ...repo, base_tree: base,
+              tree: [{ path: 'coverage.svg', mode: '100644', type: 'blob', content }]
+            })
+            if (tree.sha === base) return core.info('Coverage badge is unchanged')
+
+            // Let GitHub supply the bot identity and signature.
+            const { data: commit } = await git.createCommit({
+              ...repo, tree: tree.sha, parents: parent ? [parent] : [],
+              message: 'Update coverage badge'
+            })
+            if (!commit.verification?.verified) {
+              throw new Error('Badge signature verification failed: ' + (commit.verification?.reason ?? 'unknown'))
+            }
+            if (parent) {
+              await git.updateRef({ ...repo, ref, sha: commit.sha, force: false })
+            } else {
+              await git.createRef({ ...repo, ref: 'refs/' + ref, sha: commit.sha })
+            }

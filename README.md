@@ -1,0 +1,70 @@
+# http-origin
+
+[![Crates.io](https://img.shields.io/crates/v/http-origin)](https://crates.io/crates/http-origin)
+[![Documentation](https://docs.rs/http-origin/badge.svg)](https://docs.rs/http-origin)
+[![MSRV](https://img.shields.io/crates/msrv/http-origin)](https://github.com/nemynm/http-origin/actions/workflows/msrv.yml)
+[![Tests](https://github.com/nemynm/http-origin/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/nemynm/http-origin/actions/workflows/tests.yml)
+[![Fuzz](https://github.com/nemynm/http-origin/actions/workflows/fuzz.yml/badge.svg?branch=main)](https://github.com/nemynm/http-origin/actions/workflows/fuzz.yml)
+[![Coverage](https://raw.githubusercontent.com/nemynm/http-origin/coverage/coverage.svg)](https://github.com/nemynm/http-origin/actions/workflows/tests.yml)
+
+Parse and compare HTTP and HTTPS origins with Rust's `core` library. No dependencies,
+allocator, standard library or unsafe code are required.
+
+Add `http-origin = "0.1"` under `[dependencies]` in `Cargo.toml`. Requires Rust 1.88
+or later.
+
+```rust
+use http_origin::{Host, Origin, OriginError, Scheme};
+
+fn main() -> Result<(), OriginError> {
+    let trusted = Origin::parse("https://example.com")?;
+    let request = Origin::from_referer("HTTPS://EXAMPLE.COM:443/account?tab=profile")?;
+
+    assert_eq!(request, trusted);
+    assert_eq!(request.scheme(), Scheme::Https);
+    assert!(matches!(request.host(), Host::Domain("EXAMPLE.COM")));
+    assert_eq!(request.port(), 443);
+    assert_eq!(request.to_string(), "https://example.com");
+    Ok(())
+}
+```
+
+## Accepted inputs
+
+- `Origin::parse` accepts one `http://host[:port]` or `https://host[:port]` value.
+  Supply the header value without surrounding whitespace or a trailing slash.
+- `Origin::from_referer` also accepts an absolute URL with a path and query.
+  It checks [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#appendix-A) characters
+  and percent escapes, then discards those components without decoding them.
+  For example, use `?a%5B%5D=1` instead of `?a[]=1`.
+- Hosts can be ASCII DNS names, dotted-decimal IPv4 addresses or bracketed IPv6
+  addresses. Supply internationalized names in ASCII form. The parser does no IDNA
+  conversion, DNS lookup or validation of Punycode contents.
+- DNS labels contain 1–63 ASCII letters, digits or hyphens, with no leading or
+  trailing hyphen. The name can contain up to 253 bytes plus a final dot.
+  A [numeric final label](https://url.spec.whatwg.org/#ends-in-a-number)
+  (decimal or hexadecimal) requires canonical dotted-decimal IPv4. For example,
+  `127.1`, `127.0.0.1.`, `a.123` and `a.0xff` are rejected.
+- Credentials, fragments, raw Unicode, relative references, origin lists and the
+  opaque origin `null` are outside the supported subset.
+
+## Representation
+
+Domain names borrow the input and retain their spelling. Equality ignores ASCII
+case and preserves a final DNS dot. IP addresses are parsed into `core::net`
+values. IPv4 and IPv4-mapped IPv6 addresses remain distinct. Ports accept decimal
+digits only, including leading zeros, in the range 0–65535. The defaults are
+80 for HTTP and 443 for HTTPS. `Display` lowercases domains, brackets IPv6
+addresses and omits default ports. It formats IPv4-mapped IPv6 addresses in
+hexadecimal, so `[::ffff:192.0.2.1]` becomes `[::ffff:c000:201]`.
+The example's `to_string()` allocates a string. For allocation-free output,
+use `write!` with a fixed buffer.
+
+## Using header values
+
+Check for duplicate fields before combining values, since a comma can be part
+of a Referer path or query. Pass the original field value without percent-decoding it.
+
+Compare successfully parsed `Origin` values. Comparing two `Result` values
+directly can treat two parse failures as a match. Decide how to handle absent,
+malformed or unsupported values and whether to allow a Referer fallback.

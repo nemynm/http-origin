@@ -1,0 +1,82 @@
+name: fuzz
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  FUZZ_SECONDS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1800' || '60' }}
+
+jobs:
+  origin:
+    name: Fuzz origin
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-07-30
+          components: llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz -> target
+          cache-on-failure: false
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+
+      # Only extended runs share discoveries. PRs start from the checked-in seeds.
+      - name: Restore and save the generated corpus
+        if: env.FUZZ_SECONDS == '1800'
+        uses: actions/cache@v6
+        with:
+          path: fuzz/corpus/origin
+          key: origin-corpus-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: origin-corpus-v1-
+
+      - name: Replay regression seeds
+        run: cargo fuzz run origin fuzz/seeds/*
+
+      - name: Fuzz with AddressSanitizer
+        run: |
+          mkdir -p fuzz/corpus/origin
+          cargo fuzz run origin fuzz/corpus/origin fuzz/seeds -- \
+            -max_total_time="$FUZZ_SECONDS" -max_len=4096 -print_final_stats=1
+
+      - name: Report library coverage of the seed set
+        if: env.FUZZ_SECONDS == '1800'
+        shell: bash
+        run: |
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          llvm="$(rustc --print sysroot)/lib/rustlib/$host/bin"
+          cargo fuzz coverage origin fuzz/seeds --target-dir target/fuzz-coverage
+          "$llvm/llvm-cov" report "target/fuzz-coverage/$host/release/origin" \
+            -instr-profile=fuzz/coverage/origin/coverage.profdata "$PWD/src/lib.rs" \
+            | tee target/seed-coverage.txt
+          {
+            echo '### Fuzz seed coverage'
+            echo '~~~'
+            cat target/seed-coverage.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: origin-failures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: fuzz/artifacts/origin/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,22 @@
+[package]
+name = "http-origin-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+http-origin = { path = ".." }
+libfuzzer-sys = "0.4"
+url = "2.5"
+
+[[bin]]
+name = "origin"
+path = "fuzz_targets/origin.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

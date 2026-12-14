@@ -1,0 +1,13 @@
+[package]
+name = "http-origin"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["nemynm"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nemynm/http-origin"
+description = "Dependency-free, allocation-free parsing and comparison of HTTP and HTTPS origins."
+keywords = ["http", "origin", "referer", "parser", "no-std"]
+categories = ["no-std::no-alloc", "parser-implementations", "web-programming"]
+documentation = "https://docs.rs/http-origin"
+include = ["src/**", "tests/*.rs", "README.md", "LICENSE*"]
