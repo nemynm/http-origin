@@ -26,8 +26,9 @@ jobs:
   coverage:
     name: Library line and branch coverage
     runs-on: ubuntu-latest
+    outputs:
+      badge_changed: ${{ steps.badge.outputs.changed }}
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/coverage
       LLVM_PROFILE_FILE: ${{ github.workspace }}/tests/coverage/profraw/%p-%m.profraw
     steps:
       - uses: actions/checkout@v7
@@ -35,28 +36,77 @@ jobs:
         with:
           toolchain: nightly-2026-07-30
           components: llvm-tools-preview
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: grcov@0.10.5
 
       - name: Run instrumented integration tests
+        shell: bash
         run: |
           mkdir -p tests/coverage/{profraw,results}
-          cargo test --locked --profile grcov --test '*'
+          # Ask Cargo for this build's test binaries, excluding stale executables.
+          tests=(cargo test --locked --profile coverage --test '*')
+          "${tests[@]}" --no-run --message-format=json-render-diagnostics |
+            jq -ser '.[] | select(.reason == "compiler-artifact" and .profile.test and .executable)
+                    | .executable' > tests/coverage/binaries
+          "${tests[@]}"
 
-      - name: Generate coverage reports
+      - name: Generate LLVM coverage reports
+        id: reports
         shell: bash
         run: |
           host="$(rustc -vV | sed -n 's/^host: //p')"
-          grcov tests/coverage/profraw \
-            --binary-path "$CARGO_TARGET_DIR/grcov/deps" \
-            --llvm-path "$(rustc --print sysroot)/lib/rustlib/$host/bin" \
-            -s . --keep-only 'src/*' --branch \
-            -t html,lcov -o tests/coverage/results/
-          test -s tests/coverage/results/lcov
-          test -s tests/coverage/results/html/badges/flat.svg
+          llvm="$(rustc --print sysroot)/lib/rustlib/$host/bin"
+          results=tests/coverage/results
+          "$llvm/llvm-profdata" merge -sparse tests/coverage/profraw/*.profraw \
+            -o tests/coverage/run.profdata
+
+          mapfile -t binaries < tests/coverage/binaries
+          args=("${binaries[0]}" -instr-profile=tests/coverage/run.profdata)
+          for binary in "${binaries[@]:1}"; do
+            args+=(-object "$binary")
+          done
+          args+=("$PWD/src")
+          "$llvm/llvm-cov" show "${args[@]}" -format=html -show-branches=count \
+            -output-dir="$results/html"
+          "$llvm/llvm-cov" export "${args[@]}" -format=lcov > "$results/lcov"
+          "$llvm/llvm-cov" export "${args[@]}" -summary-only > "$results/summary.json"
+
+      - name: Require 100% line and branch coverage
+        shell: bash
+        run: |
+          summary=tests/coverage/results/summary.json
+          jq -r --arg root "$PWD/" '
+            def hits: "\(.covered)/\(.count)";
+            def row($name): "| \($name) | \(.lines | hits) | \(.branches | hits) |";
+            .data[0] |
+            "| Source | Lines | Measured branches |",
+            "| --- | ---: | ---: |",
+            (.files[] | (.filename | ltrimstr($root)) as $name | .summary | row($name)),
+            (.totals | row("Total"))
+          ' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e '.data[0].totals | all((.lines, .branches); .count > 0 and .covered == .count)' \
+            "$summary" > /dev/null
+
+      - name: Generate coverage badge
+        shell: bash
+        run: |
+          results=tests/coverage/results
+          percent=$(jq -er '.data[0].totals.lines.percent | floor' "$results/summary.json")
+          cat > "$results/coverage.svg" <<EOF
+          <svg xmlns="http://www.w3.org/2000/svg" width="104" height="20" role="img" aria-label="coverage: $percent%">
+            <title>coverage: $percent%</title>
+            <clipPath id="r"><rect width="104" height="20" rx="3"/></clipPath>
+            <g clip-path="url(#r)">
+              <rect width="61" height="20" fill="#555"/>
+              <rect x="61" width="43" height="20" fill="#4c1"/>
+            </g>
+            <g fill="#fff" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">
+              <text x="30.5" y="14">coverage</text>
+              <text x="82.5" y="14">$percent%</text>
+            </g>
+          </svg>
+          EOF
 
       - name: Upload coverage reports
+        if: ${{ !cancelled() && steps.reports.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: coverage
@@ -64,24 +114,29 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Require 100% line and branch coverage
+      - name: Check whether the coverage badge changed
+        id: badge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         run: |
-          awk -F: '
-            /^LF:/  { lines += $2 }
-            /^LH:/  { hit_lines += $2 }
-            /^BRF:/ { branches += $2 }
-            /^BRH:/ { hit_branches += $2 }
-            END {
-              printf "Lines %d/%d, branches %d/%d\n", hit_lines, lines, hit_branches, branches
-              if (!lines || !branches || hit_lines != lines || hit_branches != branches) exit 1
-            }
-          ' tests/coverage/results/lcov | tee -a "$GITHUB_STEP_SUMMARY"
+          existing="$(git ls-remote --heads origin refs/heads/coverage)"
+          if [[ -n "$existing" ]]; then
+            git fetch --depth=1 origin refs/heads/coverage
+            published="$(git ls-tree --format='%(objectname)' FETCH_HEAD -- coverage.svg)"
+            generated="$(git hash-object tests/coverage/results/coverage.svg)"
+            if [[ "$published" == "$generated" ]]; then
+              echo "Coverage badge is unchanged"
+              exit 0
+            fi
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
   badge:
     name: Publish coverage badge
     needs: coverage
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.coverage.outputs.badge_changed == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -98,7 +153,7 @@ jobs:
           script: |
             const fs = require('node:fs')
             const content = fs.readFileSync(
-              process.env.RUNNER_TEMP + '/coverage/html/badges/flat.svg', 'utf8'
+              process.env.RUNNER_TEMP + '/coverage/coverage.svg', 'utf8'
             )
             if (!content.trim()) throw new Error('Empty coverage badge')
 

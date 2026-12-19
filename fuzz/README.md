@@ -22,10 +22,6 @@ runs fuzz for 30 minutes, reuse the generated corpus and report library
 coverage from the seeds alone. Download failing inputs from the run's
 artifacts and replay them locally with the commands below.
 
-The [test workflow](../.github/workflows/tests.yml) separately requires 100%
-library line and branch coverage from the integration tests. It uses the
-`grcov` profile in [Cargo configuration](../.cargo/config.toml).
-
 ## What the target checks
 
 Each UTF-8 input is tested as a complete field, after a scheme, and after a
