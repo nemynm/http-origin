@@ -1,7 +1,7 @@
 [unstable]
 profile-rustflags = true
 
-[profile.grcov]
+[profile.coverage]
 inherits = "test"
 incremental = false
 rustflags = [
