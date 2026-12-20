@@ -10,8 +10,8 @@
 Parse and compare HTTP and HTTPS origins with Rust's `core` library. No dependencies,
 allocator, standard library or unsafe code are required.
 
-Add `http-origin = "0.1"` under `[dependencies]` in `Cargo.toml`. Requires Rust 1.88
-or later.
+Add `http-origin = "0.1"` under `[dependencies]` in `Cargo.toml`. This branch
+requires Rust 1.85 or later.
 
 ```rust
 use http_origin::{Host, Origin, OriginError, Scheme};
