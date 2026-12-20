@@ -12,6 +12,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
 
 jobs:
   lint:
@@ -34,16 +36,14 @@ jobs:
           cargo clippy --manifest-path fuzz/Cargo.toml --locked --all-targets -- -D warnings
 
       - name: Build documentation
-        env:
-          RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --no-deps
 
   no-std:
-    name: Check no_std
+    name: Build no_std
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: thumbv7em-none-eabi
-      - run: cargo check --locked --lib --target thumbv7em-none-eabi
+      - run: cargo build --locked --lib --target thumbv7em-none-eabi
