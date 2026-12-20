@@ -25,7 +25,8 @@ artifacts and replay them locally with the commands below.
 ## What the target checks
 
 Each UTF-8 input is tested as a complete field, as an authority, and in the
-path and query of a known URL. The target checks that all three constructors agree on bare origins,
+path and query of a known URL. Only the exact Origin field `null` may return
+`NullOrigin`. The target checks that all three constructors agree on bare origins,
 that dropping a Referer path and query preserves the origin, and that formatting
 and reparsing produces a stable value. It compares accepted schemes, typed hosts,
 effective ports and serialized origins with the `url` crate. The comparison skips

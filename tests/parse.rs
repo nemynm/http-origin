@@ -160,6 +160,20 @@ fn origin_equality_requires_scheme_host_and_effective_port() {
 }
 
 #[test]
+fn only_the_exact_origin_field_can_be_null() {
+    assert_eq!(Origin::parse("null"), Err(OriginError::NullOrigin));
+    assert!(!OriginError::NullOrigin.to_string().is_empty());
+    for value in ["NULL", "Null", " null ", "null ", "null\t", "null\0", ""] {
+        assert_eq!(Origin::parse(value), Err(OriginError::Malformed));
+    }
+    assert_eq!(Origin::from_referer("null"), Err(OriginError::Malformed));
+    let host = Origin::from_authority(Scheme::Https, "null").unwrap();
+    assert_eq!(host.host(), Host::Domain("null"));
+    assert_eq!(Origin::parse("https://null"), Ok(host));
+    assert_eq!(Origin::from_referer("https://null/"), Ok(host));
+}
+
+#[test]
 fn authority_matches_bare_origin_and_referer() {
     for (scheme, prefix) in [(Scheme::Http, "http"), (Scheme::Https, "https")] {
         for host in ["EXAMPLE.org.", "192.0.2.1", "[::1]", "[::ffff:192.0.2.1]"] {
