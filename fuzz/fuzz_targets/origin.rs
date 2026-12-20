@@ -15,6 +15,7 @@ fuzz_target!(|data: &[u8]| {
         // Keep reaching the authority and tail parsers when mutations break the scheme.
         check(&format!("https://{input}"));
         check(&format!("http://example.org/{input}"));
+        check(&format!("http://example.org?{input}"));
     }
 });
 
@@ -74,7 +75,7 @@ fn check_valid(flags: u8, port: u16, data: &[u8]) {
     let origin = Origin::parse(&input).unwrap();
     assert_eq!(origin.port(), port);
     assert_eq!(Origin::from_referer(&input), Ok(origin));
-    let url = format!("{input}/%{flags:02X}?p={port}");
+    let url = format!("{input}/[%{flags:02X}]?p[]={port}");
     assert_eq!(Origin::from_referer(&url), Ok(origin));
     assert!(Origin::parse(&url).is_err());
 
