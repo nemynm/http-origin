@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #![no_main]
 
-use http_origin::{Host, Origin, Scheme};
+use http_origin::{Host, Origin, OriginError, Scheme};
 use libfuzzer_sys::fuzz_target;
 use std::io::Write;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -124,6 +124,8 @@ fn check_valid(flags: u8, port: u16, data: &[u8]) {
 fn check(input: &str) {
     let bare = Origin::parse(input);
     let referer = Origin::from_referer(input);
+    assert_eq!(bare == Err(OriginError::NullOrigin), input == "null");
+    assert_ne!(referer, Err(OriginError::NullOrigin));
     match bare {
         Ok(origin) => assert_eq!(referer, Ok(origin)),
         Err(error) => assert!(!error.to_string().is_empty()),

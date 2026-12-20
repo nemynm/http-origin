@@ -33,6 +33,8 @@ fn main() -> Result<(), OriginError> {
 
 - `Origin::parse` accepts one `http://host[:port]` or `https://host[:port]` value.
   Supply the header value without surrounding whitespace or a trailing slash.
+  Exactly `null` returns `OriginError::NullOrigin`. This identifies the value
+  received, without assuming why the browser sent it.
 - `Origin::from_referer` also accepts an absolute URL with a path and query.
   It validates [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#appendix-A)
   characters and percent escapes, allowing literal `[` and `]` in the path and
@@ -51,8 +53,8 @@ fn main() -> Result<(), OriginError> {
   A [numeric final label](https://url.spec.whatwg.org/#ends-in-a-number)
   (decimal or hexadecimal) requires canonical dotted-decimal IPv4. For example,
   `127.1`, `127.0.0.1.`, `a.123` and `a.0xff` are rejected.
-- Credentials, fragments, raw Unicode, relative references, origin lists and the
-  opaque origin `null` are outside the supported subset.
+- Credentials, fragments, raw Unicode, relative references and origin lists
+  are outside the supported subset.
 
 ## Representation
 
@@ -72,5 +74,5 @@ Check for duplicate fields before combining values, since a comma can be part
 of a Referer path or query. Pass the original field value without percent-decoding it.
 
 Compare successfully parsed `Origin` values. Comparing two `Result` values
-directly can treat two parse failures as a match. Decide how to handle absent,
-malformed or unsupported values and whether to allow a Referer fallback.
+directly can treat two parse failures as a match. Decide which cases, if any,
+allow a Referer fallback and check that field for duplicates too.
