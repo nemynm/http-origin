@@ -38,6 +38,11 @@ fn main() -> Result<(), OriginError> {
   characters and percent escapes, allowing literal `[` and `]` in the path and
   query as well. It discards both components without decoding them. For example,
   `https://example.com/items[0]?tags[]=rust` yields `https://example.com`.
+- `Origin::from_authority` takes a `Scheme` and a single `host[:port]` from
+  `Host` or `:authority`. For example, `Origin::from_authority(Scheme::Https, "EXAMPLE.com:443")`
+  yields `https://example.com`. Determine the scheme from trusted configuration
+  or connection information and check that the server accepts the requested
+  authority before using it as a trusted origin.
 - Hosts can be ASCII DNS names, dotted-decimal IPv4 addresses or bracketed IPv6
   addresses. Supply internationalized names in ASCII form. The parser does no IDNA
   conversion, DNS lookup or validation of Punycode contents.

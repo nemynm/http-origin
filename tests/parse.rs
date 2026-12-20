@@ -54,7 +54,12 @@ fn reject_invalid_authorities_and_fragments() {
 #[test]
 fn domain_borrows_original_spelling_and_displays_lowercase() {
     let input = "https://EXAMPLE.Com:443";
-    for origin in [Origin::parse(input), Origin::from_referer(input)] {
+    let authority = &input["https://".len()..];
+    for origin in [
+        Origin::parse(input),
+        Origin::from_referer(input),
+        Origin::from_authority(Scheme::Https, authority),
+    ] {
         let origin = origin.unwrap();
         assert_eq!(origin.scheme(), Scheme::Https);
         assert_eq!(origin.port(), 443);
@@ -62,7 +67,7 @@ fn domain_borrows_original_spelling_and_displays_lowercase() {
             panic!("expected a domain");
         };
         assert_eq!(name, "EXAMPLE.Com");
-        assert_eq!(name.as_ptr(), input["https://".len()..].as_ptr());
+        assert_eq!(name.as_ptr(), authority.as_ptr());
         assert_eq!(origin.to_string(), "https://example.com");
     }
 }
@@ -155,6 +160,28 @@ fn origin_equality_requires_scheme_host_and_effective_port() {
 }
 
 #[test]
+fn authority_matches_bare_origin_and_referer() {
+    for (scheme, prefix) in [(Scheme::Http, "http"), (Scheme::Https, "https")] {
+        for host in ["EXAMPLE.org.", "192.0.2.1", "[::1]", "[::ffff:192.0.2.1]"] {
+            for suffix in ["", ":0", ":80", ":00443", ":65535"] {
+                let authority = format!("{host}{suffix}");
+                let input = format!("{prefix}://{authority}");
+                let origin = Origin::parse(&input).unwrap();
+                assert_eq!(Origin::from_authority(scheme, &authority), Ok(origin));
+                assert_eq!(Origin::from_referer(&format!("{input}?x[]")), Ok(origin));
+            }
+        }
+    }
+    for value in ["https://host", "host/", "host?x", "host#f", "[::1]/"] {
+        assert_eq!(
+            Origin::from_authority(Scheme::Https, value),
+            Err(OriginError::Malformed),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn reject_invalid_or_ambiguous_hosts_and_ports() {
     for authority in [
         "",
@@ -203,8 +230,17 @@ fn reject_invalid_or_ambiguous_hosts_and_ports() {
         "host\0",
     ] {
         let input = format!("https://{authority}");
-        assert!(Origin::parse(&input).is_err(), "{input:?}");
-        assert!(Origin::from_referer(&input).is_err(), "{input:?}");
+        let expected = Err(match authority {
+            "" | ":443" | "::1" => OriginError::MissingHost,
+            _ => OriginError::Malformed,
+        });
+        assert_eq!(Origin::parse(&input), expected, "{input:?}");
+        assert_eq!(Origin::from_referer(&input), expected, "{input:?}");
+        assert_eq!(
+            Origin::from_authority(Scheme::Https, authority),
+            expected,
+            "{input:?}"
+        );
     }
     assert!(Origin::parse("https:/no-host-here").is_err());
 }
