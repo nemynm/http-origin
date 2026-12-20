@@ -24,8 +24,8 @@ artifacts and replay them locally with the commands below.
 
 ## What the target checks
 
-Each UTF-8 input is tested as a complete field, after a scheme, and after a
-known authority. The target checks that both parsers agree on bare origins,
+Each UTF-8 input is tested as a complete field, as an authority, and in the
+path and query of a known URL. The target checks that all three constructors agree on bare origins,
 that dropping a Referer path and query preserves the origin, and that formatting
 and reparsing produces a stable value. It compares accepted schemes, typed hosts,
 effective ports and serialized origins with the `url` crate. The comparison skips
@@ -33,8 +33,8 @@ domains with `xn--` labels only when `url` reports an IDNA error. Rejections by
 http-origin can be intentional even when `url` accepts the input.
 
 Inputs of at least three bytes also generate valid HTTP and HTTPS origins,
-including DNS names, IPv4 and IPv6. Both parsers must accept the generated
-origins. Case changes, leading port zeros and explicit default ports preserve
+including DNS names, IPv4 and IPv6. All three constructors must accept the
+generated origins. Case changes, leading port zeros and explicit default ports preserve
 equality. Changing just the scheme, host or effective port must break it.
 The target also checks error messages and writes origins to both undersized
 and exact-size buffers.

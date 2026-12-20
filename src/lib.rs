@@ -16,7 +16,7 @@ use core::{
     net::{Ipv4Addr, Ipv6Addr},
 };
 
-/// Errors when parsing an HTTP(S) origin or Referer.
+/// Errors when parsing an HTTP(S) origin, Referer or authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OriginError {
@@ -193,6 +193,28 @@ impl<'a> Origin<'a> {
             return Err(OriginError::Malformed);
         };
 
+        Self::from_authority(scheme, authority)
+    }
+
+    /// Construct an origin from a scheme and a single `Host` or `:authority` value.
+    ///
+    /// Supply a host (bracketed for IPv6) and optional decimal port. An omitted
+    /// port defaults to [`Scheme::default_port`]. The caller is responsible for
+    /// determining the scheme and checking whether the authority is trusted.
+    ///
+    /// ```
+    /// use http_origin::{Origin, Scheme};
+    ///
+    /// let origin = Origin::from_authority(Scheme::Https, "EXAMPLE.com:443").unwrap();
+    /// assert_eq!(origin.to_string(), "https://example.com");
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OriginError::MissingHost`] for an empty host and
+    /// [`OriginError::Malformed`] for invalid syntax, including credentials,
+    /// paths, queries and fragments.
+    pub fn from_authority(scheme: Scheme, authority: &'a str) -> Result<Self, OriginError> {
         let (host, port) = if let Some(literal) = authority.strip_prefix('[') {
             let (addr, suffix) = literal.split_once(']').ok_or(OriginError::Malformed)?;
             let ip: Ipv6Addr = addr.parse().map_err(|_| OriginError::Malformed)?;
