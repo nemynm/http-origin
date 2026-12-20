@@ -73,6 +73,57 @@ use `write!` with a fixed buffer.
 Check for duplicate fields before combining values, since a comma can be part
 of a Referer path or query. Pass the original field value without percent-decoding it.
 
+With the [`http` crate](https://docs.rs/http/1/http/), use `HeaderMap::get_all`
+to check for duplicates before parsing the Origin field.
+
+```rust
+use http::{HeaderMap, header::ORIGIN};
+use http_origin::{Origin, OriginError};
+
+#[derive(Debug, PartialEq)]
+enum RequestOrigin<'a> {
+    Missing,
+    Duplicate,
+    Null,
+    Invalid,
+    Parsed(Origin<'a>),
+}
+
+fn request_origin(headers: &HeaderMap) -> RequestOrigin<'_> {
+    let mut values = headers.get_all(ORIGIN).iter();
+    let Some(value) = values.next() else {
+        return RequestOrigin::Missing;
+    };
+    if values.next().is_some() {
+        return RequestOrigin::Duplicate;
+    }
+    let Ok(value) = value.to_str() else {
+        return RequestOrigin::Invalid;
+    };
+    match Origin::parse(value) {
+        Ok(origin) => RequestOrigin::Parsed(origin),
+        Err(OriginError::NullOrigin) => RequestOrigin::Null,
+        Err(_) => RequestOrigin::Invalid,
+    }
+}
+
+let mut headers = HeaderMap::new();
+assert_eq!(request_origin(&headers), RequestOrigin::Missing);
+
+headers.insert(ORIGIN, "null".parse().unwrap());
+assert_eq!(request_origin(&headers), RequestOrigin::Null);
+
+headers.insert(ORIGIN, "NULL".parse().unwrap());
+assert_eq!(request_origin(&headers), RequestOrigin::Invalid);
+
+headers.insert(ORIGIN, "https://EXAMPLE.com:443".parse().unwrap());
+let expected = Origin::parse("https://example.com").unwrap();
+assert_eq!(request_origin(&headers), RequestOrigin::Parsed(expected));
+
+headers.append(ORIGIN, "null".parse().unwrap());
+assert_eq!(request_origin(&headers), RequestOrigin::Duplicate);
+```
+
 Compare successfully parsed `Origin` values. Comparing two `Result` values
 directly can treat two parse failures as a match. Decide which cases, if any,
 allow a Referer fallback and check that field for duplicates too.
