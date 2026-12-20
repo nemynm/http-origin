@@ -34,9 +34,10 @@ fn main() -> Result<(), OriginError> {
 - `Origin::parse` accepts one `http://host[:port]` or `https://host[:port]` value.
   Supply the header value without surrounding whitespace or a trailing slash.
 - `Origin::from_referer` also accepts an absolute URL with a path and query.
-  It checks [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#appendix-A) characters
-  and percent escapes, then discards those components without decoding them.
-  For example, use `?a%5B%5D=1` instead of `?a[]=1`.
+  It validates [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#appendix-A)
+  characters and percent escapes, allowing literal `[` and `]` in the path and
+  query as well. It discards both components without decoding them. For example,
+  `https://example.com/items[0]?tags[]=rust` yields `https://example.com`.
 - Hosts can be ASCII DNS names, dotted-decimal IPv4 addresses or bracketed IPv6
   addresses. Supply internationalized names in ASCII form. The parser does no IDNA
   conversion, DNS lookup or validation of Punycode contents.

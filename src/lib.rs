@@ -162,7 +162,8 @@ impl<'a> Origin<'a> {
 
     /// Extract the origin of an absolute HTTP(S) Referer with an optional path and query.
     ///
-    /// Validates the path and query without decoding or retaining them.
+    /// Validates the path and query without decoding or retaining them. Literal
+    /// square brackets are allowed in either component.
     ///
     /// # Errors
     ///
@@ -253,7 +254,7 @@ fn parse_host(host: &str) -> Result<Host<'_>, OriginError> {
     Ok(Host::Domain(host))
 }
 
-// RFC 3986 pchar plus / and ?. No decoding, copying or path normalization.
+// RFC 3986 pchar plus /, ?, [ and ]. No decoding, copying or path normalization.
 fn validate_path_and_query(tail: &str) -> Result<(), OriginError> {
     let mut bytes = tail.bytes();
     while let Some(b) = bytes.next() {
@@ -263,7 +264,7 @@ fn validate_path_and_query(tail: &str) -> Result<(), OriginError> {
                     return Err(OriginError::Malformed);
                 }
             }
-        } else if !b.is_ascii_alphanumeric() && !b"-._~!$&'()*+,;=:@/?".contains(&b) {
+        } else if !b.is_ascii_alphanumeric() && !b"-._~!$&'()*+,;=:@/?[]".contains(&b) {
             return Err(OriginError::Malformed);
         }
     }

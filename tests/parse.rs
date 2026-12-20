@@ -164,6 +164,10 @@ fn reject_invalid_or_ambiguous_hosts_and_ports() {
         "-name",
         "name-",
         "foo_bar",
+        "host[0]",
+        "host]",
+        "host:",
+        "host:65536",
         "host:1:2",
         "host:+443",
         "host:-1",
@@ -183,6 +187,7 @@ fn reject_invalid_or_ambiguous_hosts_and_ports() {
         "[::1",
         "::1",
         "[::1]x",
+        "[::1][]",
         "[::1]:",
         "[::1]:65536",
         "[::1]:+1",
@@ -320,6 +325,9 @@ fn only_referer_may_contain_path_or_query() {
     for tail in [
         "/",
         "?x=1",
+        "?tags[]=rust",
+        "/items[0]?tags[]=rust",
+        "/items%5B0%5d?tags%5b%5D=rust",
         "/?a=b&c=d",
         "/a%20b/c?x=%23",
         "/a:@!$&'()*+,;=~?next=/one?two",
@@ -339,11 +347,11 @@ fn referer_checks_every_ascii_character_and_percent_escape() {
     for separator in ['/', '?'] {
         for c in (0..=127u8).map(char::from) {
             let input = format!("{origin}{separator}{c}");
-            // RFC 3986 Appendix A, with a lone '%' treated as an incomplete escape.
+            // RFC 3986 Appendix A plus literal brackets. A lone '%' is incomplete.
             let allowed = c.is_ascii_alphanumeric()
                 || "-._~".contains(c)
                 || "!$&'()*+,;=".contains(c)
-                || ":@/?".contains(c);
+                || ":@/?[]".contains(c);
             let expected = if allowed {
                 Ok(origin)
             } else {
