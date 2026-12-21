@@ -298,3 +298,9 @@ fn validate_path_and_query(tail: &str) -> Result<(), OriginError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod readme {
+    // Rustdoc compiles the HeaderMap example separately from the library tests.
+    use http as _;
+}

@@ -10,8 +10,16 @@
 Parse and compare HTTP and HTTPS origins with Rust's `core` library. No dependencies,
 allocator, standard library or unsafe code are required.
 
+Use `http-origin` to compare request origins without retaining an entire URL.
+The parser deliberately supports a narrow subset of URL syntax. Your application
+decides which origins to trust and when to allow a Referer fallback.
+
+## Installation
+
 Add `http-origin = "0.1"` under `[dependencies]` in `Cargo.toml`. This branch
 requires Rust 1.85 or later.
+
+## Basic usage
 
 ```rust
 use http_origin::{Host, Origin, OriginError, Scheme};
@@ -70,9 +78,83 @@ use `write!` with a fixed buffer.
 
 ## Using header values
 
-Check for duplicate fields before combining values, since a comma can be part
-of a Referer path or query. Pass the original field value without percent-decoding it.
+### Comparing origins
 
-Compare successfully parsed `Origin` values. Comparing two `Result` values
-directly can treat two parse failures as a match. Decide which cases, if any,
-allow a Referer fallback and check that field for duplicates too.
+Compare successfully parsed `Origin` values. Two `Result` values can compare
+equal when both contain the same error.
+
+```rust
+use http_origin::Origin;
+
+fn is_allowed(value: &str, trusted: Origin<'_>) -> bool {
+    Origin::parse(value).is_ok_and(|origin| origin == trusted)
+}
+
+let trusted = Origin::parse("https://example.com").unwrap();
+
+assert!(is_allowed("https://EXAMPLE.com:443", trusted));
+assert!(!is_allowed("http://example.com", trusted));
+assert!(!is_allowed("https://example.com:8443", trusted));
+assert!(!is_allowed("https://example.com.attacker.example", trusted));
+assert!(!is_allowed("null", trusted));
+```
+
+### Handling duplicate and missing headers
+
+Applications using the [`http` crate](https://docs.rs/http/1/http/) (`http = "1"`)
+can use `HeaderMap::get_all` to check for duplicate fields before parsing.
+Pass the original field value without percent-decoding it.
+
+```rust
+use http::{HeaderMap, header::ORIGIN};
+use http_origin::{Origin, OriginError};
+
+#[derive(Debug, PartialEq)]
+enum RequestOrigin<'a> {
+    Missing,
+    Duplicate,
+    Null,
+    Invalid,
+    Parsed(Origin<'a>),
+}
+
+fn request_origin(headers: &HeaderMap) -> RequestOrigin<'_> {
+    let mut values = headers.get_all(ORIGIN).iter();
+    let Some(value) = values.next() else {
+        return RequestOrigin::Missing;
+    };
+    if values.next().is_some() {
+        return RequestOrigin::Duplicate;
+    }
+    let Ok(value) = value.to_str() else {
+        return RequestOrigin::Invalid;
+    };
+    match Origin::parse(value) {
+        Ok(origin) => RequestOrigin::Parsed(origin),
+        Err(OriginError::NullOrigin) => RequestOrigin::Null,
+        Err(_) => RequestOrigin::Invalid,
+    }
+}
+
+let mut headers = HeaderMap::new();
+assert_eq!(request_origin(&headers), RequestOrigin::Missing);
+
+headers.insert(ORIGIN, "null".parse().unwrap());
+assert_eq!(request_origin(&headers), RequestOrigin::Null);
+
+headers.insert(ORIGIN, "NULL".parse().unwrap());
+assert_eq!(request_origin(&headers), RequestOrigin::Invalid);
+
+headers.insert(ORIGIN, "https://EXAMPLE.com:443".parse().unwrap());
+let expected = Origin::parse("https://example.com").unwrap();
+assert_eq!(request_origin(&headers), RequestOrigin::Parsed(expected));
+
+headers.append(ORIGIN, "null".parse().unwrap());
+assert_eq!(request_origin(&headers), RequestOrigin::Duplicate);
+```
+
+### Referer fallback
+
+If your application allows a Referer fallback, pass a single field value to
+`Origin::from_referer`. Check for duplicates before combining values because
+a comma can be part of a Referer path or query.
