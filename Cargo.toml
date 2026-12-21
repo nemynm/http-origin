@@ -10,7 +10,7 @@ description = "Parse and compare HTTP and HTTPS origins from Origin and Referer 
 keywords = ["http", "origin", "referer", "parser", "no-std"]
 categories = ["no-std::no-alloc", "parser-implementations", "web-programming"]
 documentation = "https://docs.rs/http-origin"
-include = ["src/**", "tests/*.rs", "README.md", "LICENSE*"]
+include = ["src/**", "tests/*.rs", "README.md", "CHANGELOG.md", "LICENSE*"]
 
 [dev-dependencies]
 http = "1"
