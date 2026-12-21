@@ -54,7 +54,12 @@ fn reject_invalid_authorities_and_fragments() {
 #[test]
 fn domain_borrows_original_spelling_and_displays_lowercase() {
     let input = "https://EXAMPLE.Com:443";
-    for origin in [Origin::parse(input), Origin::from_referer(input)] {
+    let authority = &input["https://".len()..];
+    for origin in [
+        Origin::parse(input),
+        Origin::from_referer(input),
+        Origin::from_authority(Scheme::Https, authority),
+    ] {
         let origin = origin.unwrap();
         assert_eq!(origin.scheme(), Scheme::Https);
         assert_eq!(origin.port(), 443);
@@ -62,7 +67,7 @@ fn domain_borrows_original_spelling_and_displays_lowercase() {
             panic!("expected a domain");
         };
         assert_eq!(name, "EXAMPLE.Com");
-        assert_eq!(name.as_ptr(), input["https://".len()..].as_ptr());
+        assert_eq!(name.as_ptr(), authority.as_ptr());
         assert_eq!(origin.to_string(), "https://example.com");
     }
 }
@@ -155,6 +160,42 @@ fn origin_equality_requires_scheme_host_and_effective_port() {
 }
 
 #[test]
+fn only_the_exact_origin_field_can_be_null() {
+    assert_eq!(Origin::parse("null"), Err(OriginError::NullOrigin));
+    assert!(!OriginError::NullOrigin.to_string().is_empty());
+    for value in ["NULL", "Null", " null ", "null ", "null\t", "null\0", ""] {
+        assert_eq!(Origin::parse(value), Err(OriginError::Malformed));
+    }
+    assert_eq!(Origin::from_referer("null"), Err(OriginError::Malformed));
+    let host = Origin::from_authority(Scheme::Https, "null").unwrap();
+    assert_eq!(host.host(), Host::Domain("null"));
+    assert_eq!(Origin::parse("https://null"), Ok(host));
+    assert_eq!(Origin::from_referer("https://null/"), Ok(host));
+}
+
+#[test]
+fn authority_matches_bare_origin_and_referer() {
+    for (scheme, prefix) in [(Scheme::Http, "http"), (Scheme::Https, "https")] {
+        for host in ["EXAMPLE.org.", "192.0.2.1", "[::1]", "[::ffff:192.0.2.1]"] {
+            for suffix in ["", ":0", ":80", ":00443", ":65535"] {
+                let authority = format!("{host}{suffix}");
+                let input = format!("{prefix}://{authority}");
+                let origin = Origin::parse(&input).unwrap();
+                assert_eq!(Origin::from_authority(scheme, &authority), Ok(origin));
+                assert_eq!(Origin::from_referer(&format!("{input}?x[]")), Ok(origin));
+            }
+        }
+    }
+    for value in ["https://host", "host/", "host?x", "host#f", "[::1]/"] {
+        assert_eq!(
+            Origin::from_authority(Scheme::Https, value),
+            Err(OriginError::Malformed),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn reject_invalid_or_ambiguous_hosts_and_ports() {
     for authority in [
         "",
@@ -164,6 +205,10 @@ fn reject_invalid_or_ambiguous_hosts_and_ports() {
         "-name",
         "name-",
         "foo_bar",
+        "host[0]",
+        "host]",
+        "host:",
+        "host:65536",
         "host:1:2",
         "host:+443",
         "host:-1",
@@ -183,6 +228,7 @@ fn reject_invalid_or_ambiguous_hosts_and_ports() {
         "[::1",
         "::1",
         "[::1]x",
+        "[::1][]",
         "[::1]:",
         "[::1]:65536",
         "[::1]:+1",
@@ -198,8 +244,17 @@ fn reject_invalid_or_ambiguous_hosts_and_ports() {
         "host\0",
     ] {
         let input = format!("https://{authority}");
-        assert!(Origin::parse(&input).is_err(), "{input:?}");
-        assert!(Origin::from_referer(&input).is_err(), "{input:?}");
+        let expected = Err(match authority {
+            "" | ":443" | "::1" => OriginError::MissingHost,
+            _ => OriginError::Malformed,
+        });
+        assert_eq!(Origin::parse(&input), expected, "{input:?}");
+        assert_eq!(Origin::from_referer(&input), expected, "{input:?}");
+        assert_eq!(
+            Origin::from_authority(Scheme::Https, authority),
+            expected,
+            "{input:?}"
+        );
     }
     assert!(Origin::parse("https:/no-host-here").is_err());
 }
@@ -320,6 +375,9 @@ fn only_referer_may_contain_path_or_query() {
     for tail in [
         "/",
         "?x=1",
+        "?tags[]=rust",
+        "/items[0]?tags[]=rust",
+        "/items%5B0%5d?tags%5b%5D=rust",
         "/?a=b&c=d",
         "/a%20b/c?x=%23",
         "/a:@!$&'()*+,;=~?next=/one?two",
@@ -339,11 +397,11 @@ fn referer_checks_every_ascii_character_and_percent_escape() {
     for separator in ['/', '?'] {
         for c in (0..=127u8).map(char::from) {
             let input = format!("{origin}{separator}{c}");
-            // RFC 3986 Appendix A, with a lone '%' treated as an incomplete escape.
+            // RFC 3986 Appendix A plus literal brackets. A lone '%' is incomplete.
             let allowed = c.is_ascii_alphanumeric()
                 || "-._~".contains(c)
                 || "!$&'()*+,;=".contains(c)
-                || ":@/?".contains(c);
+                || ":@/?[]".contains(c);
             let expected = if allowed {
                 Ok(origin)
             } else {

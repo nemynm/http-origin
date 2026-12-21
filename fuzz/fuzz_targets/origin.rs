@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #![no_main]
 
-use http_origin::{Host, Origin, Scheme};
+use http_origin::{Host, Origin, OriginError, Scheme};
 use libfuzzer_sys::fuzz_target;
 use std::io::Write;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -13,8 +13,14 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(input) = std::str::from_utf8(data) {
         check(input);
         // Keep reaching the authority and tail parsers when mutations break the scheme.
-        check(&format!("https://{input}"));
+        let prefixed = format!("https://{input}");
+        assert_eq!(
+            Origin::from_authority(Scheme::Https, input),
+            Origin::parse(&prefixed)
+        );
+        check(&prefixed);
         check(&format!("http://example.org/{input}"));
+        check(&format!("http://example.org?{input}"));
     }
 });
 
@@ -70,11 +76,16 @@ fn check_valid(flags: u8, port: u16, data: &[u8]) {
         ("https", "http", 443)
     };
     let (host, other_host, other_kind) = host_variants(flags, data);
-    let input = format!("{scheme}://{host}:{port}");
+    let authority = format!("{host}:{port}");
+    let input = format!("{scheme}://{authority}");
     let origin = Origin::parse(&input).unwrap();
     assert_eq!(origin.port(), port);
+    assert_eq!(
+        Origin::from_authority(origin.scheme(), &authority),
+        Ok(origin)
+    );
     assert_eq!(Origin::from_referer(&input), Ok(origin));
-    let url = format!("{input}/%{flags:02X}?p={port}");
+    let url = format!("{input}/[%{flags:02X}]?p[]={port}");
     assert_eq!(Origin::from_referer(&url), Ok(origin));
     assert!(Origin::parse(&url).is_err());
 
@@ -113,6 +124,8 @@ fn check_valid(flags: u8, port: u16, data: &[u8]) {
 fn check(input: &str) {
     let bare = Origin::parse(input);
     let referer = Origin::from_referer(input);
+    assert_eq!(bare == Err(OriginError::NullOrigin), input == "null");
+    assert_ne!(referer, Err(OriginError::NullOrigin));
     match bare {
         Ok(origin) => assert_eq!(referer, Ok(origin)),
         Err(error) => assert!(!error.to_string().is_empty()),
@@ -123,6 +136,10 @@ fn check(input: &str) {
     let (scheme, rest) = input.split_once("://").unwrap();
     let authority = rest.split(['/', '?']).next().unwrap();
     assert!(!authority.contains(['@', '%']));
+    assert_eq!(
+        Origin::from_authority(origin.scheme(), authority),
+        Ok(origin)
+    );
     assert_eq!(bare.is_ok(), rest == authority);
     assert_eq!(
         Origin::parse(&format!("{scheme}://{authority}")),

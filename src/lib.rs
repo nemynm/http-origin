@@ -16,7 +16,7 @@ use core::{
     net::{Ipv4Addr, Ipv6Addr},
 };
 
-/// Errors when parsing an HTTP(S) origin or Referer.
+/// Errors when parsing an HTTP(S) origin, Referer or authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OriginError {
@@ -26,6 +26,8 @@ pub enum OriginError {
     MissingHost,
     /// The origin scheme is not supported.
     UnsupportedScheme,
+    /// The Origin field was exactly `null`. This does not indicate why it was sent.
+    NullOrigin,
 }
 impl fmt::Display for OriginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -33,6 +35,7 @@ impl fmt::Display for OriginError {
             Self::Malformed => write!(f, "origin could not be parsed"),
             Self::MissingHost => write!(f, "origin is missing a host component"),
             Self::UnsupportedScheme => write!(f, "origin scheme is not supported"),
+            Self::NullOrigin => write!(f, "Origin header is null"),
         }
     }
 }
@@ -146,12 +149,15 @@ impl<'a> Origin<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an [`OriginError`] for an unsupported scheme, a missing host or
-    /// invalid syntax, including a trailing slash, whitespace or `null`.
+    /// Returns [`OriginError::NullOrigin`] for the exact value `null`. Other
+    /// errors include unsupported schemes, missing hosts and invalid syntax
+    /// such as a trailing slash or surrounding whitespace.
     /// Use [`Self::from_referer`] for URLs with a path or query.
     pub fn parse(value: &'a str) -> Result<Self, OriginError> {
         let Some((scheme, authority)) = value.split_once("://") else {
-            return Err(if value.starts_with('/') {
+            return Err(if value == "null" {
+                OriginError::NullOrigin
+            } else if value.starts_with('/') {
                 OriginError::MissingHost
             } else {
                 OriginError::Malformed
@@ -162,13 +168,14 @@ impl<'a> Origin<'a> {
 
     /// Extract the origin of an absolute HTTP(S) Referer with an optional path and query.
     ///
-    /// Validates the path and query without decoding or retaining them.
+    /// Validates the path and query without decoding or retaining them. Literal
+    /// square brackets are allowed in either component.
     ///
     /// # Errors
     ///
-    /// Returns an [`OriginError`] if the origin fails [`Self::parse`], the URL
-    /// contains a fragment, or the path or query contains an invalid character
-    /// or percent escape.
+    /// Returns an error for an invalid origin, a fragment or an invalid
+    /// character or percent escape in the path or query. The value `null`
+    /// yields [`OriginError::Malformed`].
     pub fn from_referer(value: &'a str) -> Result<Self, OriginError> {
         let (scheme, rest) = value.split_once("://").ok_or(OriginError::Malformed)?;
         let (authority, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
@@ -192,6 +199,28 @@ impl<'a> Origin<'a> {
             return Err(OriginError::Malformed);
         };
 
+        Self::from_authority(scheme, authority)
+    }
+
+    /// Construct an origin from a scheme and a single `Host` or `:authority` value.
+    ///
+    /// Supply a host (bracketed for IPv6) and optional decimal port. An omitted
+    /// port defaults to [`Scheme::default_port`]. The caller is responsible for
+    /// determining the scheme and checking whether the authority is trusted.
+    ///
+    /// ```
+    /// use http_origin::{Origin, Scheme};
+    ///
+    /// let origin = Origin::from_authority(Scheme::Https, "EXAMPLE.com:443").unwrap();
+    /// assert_eq!(origin.to_string(), "https://example.com");
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OriginError::MissingHost`] for an empty host and
+    /// [`OriginError::Malformed`] for invalid syntax, including credentials,
+    /// paths, queries and fragments.
+    pub fn from_authority(scheme: Scheme, authority: &'a str) -> Result<Self, OriginError> {
         let (host, port) = if let Some(literal) = authority.strip_prefix('[') {
             let (addr, suffix) = literal.split_once(']').ok_or(OriginError::Malformed)?;
             let ip: Ipv6Addr = addr.parse().map_err(|_| OriginError::Malformed)?;
@@ -253,7 +282,7 @@ fn parse_host(host: &str) -> Result<Host<'_>, OriginError> {
     Ok(Host::Domain(host))
 }
 
-// RFC 3986 pchar plus / and ?. No decoding, copying or path normalization.
+// RFC 3986 pchar plus /, ?, [ and ]. No decoding, copying or path normalization.
 fn validate_path_and_query(tail: &str) -> Result<(), OriginError> {
     let mut bytes = tail.bytes();
     while let Some(b) = bytes.next() {
@@ -263,9 +292,15 @@ fn validate_path_and_query(tail: &str) -> Result<(), OriginError> {
                     return Err(OriginError::Malformed);
                 }
             }
-        } else if !b.is_ascii_alphanumeric() && !b"-._~!$&'()*+,;=:@/?".contains(&b) {
+        } else if !b.is_ascii_alphanumeric() && !b"-._~!$&'()*+,;=:@/?[]".contains(&b) {
             return Err(OriginError::Malformed);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod readme {
+    // Rustdoc compiles the HeaderMap example separately from the library tests.
+    use http as _;
 }
