@@ -16,7 +16,7 @@ decides which origins to trust and when to allow a Referer fallback.
 
 ## Installation
 
-Add `http-origin = "0.1"` under `[dependencies]` in `Cargo.toml`. This branch
+Add `http-origin = "0.2"` under `[dependencies]` in `Cargo.toml`. Version 0.2
 requires Rust 1.85 or later.
 
 ## Basic usage
