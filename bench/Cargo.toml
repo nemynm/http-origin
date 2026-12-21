@@ -1,0 +1,15 @@
+[package]
+name = "http-origin-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+http-origin = { path = ".." }
+
+[[bench]]
+name = "parse"
+path = "parse.rs"
+harness = false
+
+[workspace]
